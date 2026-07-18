@@ -81,7 +81,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
   connect: (roomCode, name) => {
     get().socket?.close();
     const sessionId = getSessionId();
-    const socket = new PartySocket({ host: PARTYKIT_HOST, room: roomCode.toUpperCase() });
+    const socket = new PartySocket({
+      host: PARTYKIT_HOST,
+      party: 'cheese-thief-server',
+      room: roomCode.toUpperCase(),
+    });
 
     socket.addEventListener('open', () => {
       set({ status: 'connected', roomCode: roomCode.toUpperCase(), playerName: name });

@@ -1,0 +1,19 @@
+{
+  "name": "cheese-thief",
+  "main": "src/server.ts",
+  "compatibility_date": "2024-11-01",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CheeseThiefServer",
+        "class_name": "CheeseThiefServer"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["CheeseThiefServer"]
+    }
+  ]
+}

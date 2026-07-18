@@ -3,5 +3,10 @@ dist/
 .env
 .env.local
 .partykit/
+.wrangler/
 *.log
 .DS_Store
+.claude/
+
+# Local Netlify folder
+.netlify

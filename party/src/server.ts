@@ -1,4 +1,4 @@
-import type * as Party from 'partykit/server';
+import { Server, routePartykitRequest, type Connection } from 'partyserver';
 import { RoomState, type PlayerInternal } from './game/state';
 import { startNewRound, nightResultFor, tallyVotes, applyRoundResult } from './game/roles';
 import {
@@ -10,22 +10,25 @@ import {
 
 const MAX_PLAYERS = 12;
 
-export default class CheeseThiefServer implements Party.Server {
+interface Env {
+  CheeseThiefServer: DurableObjectNamespace<CheeseThiefServer>;
+  [key: string]: unknown;
+}
+
+export class CheeseThiefServer extends Server<Env> {
   room = new RoomState();
   // sessionId -> connection id, mirrors PlayerInternal.connId but lets us
   // find a player by live connection quickly on disconnect.
   connToSession = new Map<string, string>();
   discussionTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(readonly party: Party.Room) {}
-
-  onConnect(conn: Party.Connection) {
+  onConnect(conn: Connection) {
     // Player identity arrives via the 'join' message, not at socket-open
     // time, so we can map reconnects to the same sessionId.
     conn.send(JSON.stringify(this.roomStateMessage()));
   }
 
-  onClose(conn: Party.Connection) {
+  onClose(conn: Connection) {
     const sessionId = this.connToSession.get(conn.id);
     if (!sessionId) return;
     this.connToSession.delete(conn.id);
@@ -36,7 +39,7 @@ export default class CheeseThiefServer implements Party.Server {
     }
   }
 
-  onMessage(raw: string, sender: Party.Connection) {
+  onMessage(sender: Connection, raw: string) {
     let msg: ClientMessage;
     try {
       msg = JSON.parse(raw);
@@ -62,7 +65,7 @@ export default class CheeseThiefServer implements Party.Server {
 
   // ---- handlers ----
 
-  private handleJoin(conn: Party.Connection, sessionId: string, name: string) {
+  private handleJoin(conn: Connection, sessionId: string, name: string) {
     const existing = this.room.players.get(sessionId);
     if (existing) {
       existing.connId = conn.id;
@@ -95,7 +98,7 @@ export default class CheeseThiefServer implements Party.Server {
     this.broadcastRoomState();
   }
 
-  private handleStartGame(conn: Party.Connection) {
+  private handleStartGame(conn: Connection) {
     const sessionId = this.requireSession(conn);
     if (!sessionId || sessionId !== this.room.hostId) return;
     if (this.room.phase !== 'lobby') return;
@@ -121,7 +124,7 @@ export default class CheeseThiefServer implements Party.Server {
     }
   }
 
-  private handleNightAck(conn: Party.Connection) {
+  private handleNightAck(conn: Connection) {
     const sessionId = this.requireSession(conn);
     if (!sessionId || this.room.phase !== 'night') return;
     this.room.nightAcks.add(sessionId);
@@ -145,7 +148,7 @@ export default class CheeseThiefServer implements Party.Server {
     this.broadcastRoomState();
   }
 
-  private handleSelectAccomplices(conn: Party.Connection, playerIds: string[]) {
+  private handleSelectAccomplices(conn: Connection, playerIds: string[]) {
     const sessionId = this.requireSession(conn);
     if (!sessionId || sessionId !== this.room.thiefId) return;
     if (this.room.phase !== 'accomplice-select') return;
@@ -187,7 +190,7 @@ export default class CheeseThiefServer implements Party.Server {
     this.broadcastRoomState();
   }
 
-  private handleCastVote(conn: Party.Connection, suspectId: string) {
+  private handleCastVote(conn: Connection, suspectId: string) {
     const sessionId = this.requireSession(conn);
     if (!sessionId) return;
     if (this.room.phase !== 'voting') return;
@@ -218,11 +221,11 @@ export default class CheeseThiefServer implements Party.Server {
       outcome,
       scoreboard: Object.fromEntries(this.room.scoreboard),
     };
-    this.party.broadcast(JSON.stringify(message));
+    this.broadcast(JSON.stringify(message));
     this.broadcastRoomState();
   }
 
-  private handlePlayAgain(conn: Party.Connection) {
+  private handlePlayAgain(conn: Connection) {
     const sessionId = this.requireSession(conn);
     if (!sessionId || sessionId !== this.room.hostId) return;
     if (this.room.phase !== 'reveal') return;
@@ -235,7 +238,7 @@ export default class CheeseThiefServer implements Party.Server {
 
   // ---- helpers ----
 
-  private requireSession(conn: Party.Connection): string | null {
+  private requireSession(conn: Connection): string | null {
     return this.connToSession.get(conn.id) ?? null;
   }
 
@@ -276,23 +279,23 @@ export default class CheeseThiefServer implements Party.Server {
   private sendPrivate(sessionId: string, message: ServerMessage) {
     const player = this.room.players.get(sessionId);
     if (!player?.connId) return;
-    const conn = this.party.getConnection(player.connId);
+    const conn = this.getConnection(player.connId);
     conn?.send(JSON.stringify(message));
   }
 
-  private sendError(conn: Party.Connection, text: string) {
+  private sendError(conn: Connection, text: string) {
     const message: ServerMessage = { type: 'error', message: text };
     conn.send(JSON.stringify(message));
   }
 
   private broadcastRoomState() {
-    this.party.broadcast(JSON.stringify(this.roomStateMessage()));
+    this.broadcast(JSON.stringify(this.roomStateMessage()));
   }
 
   private roomStateMessage(): ServerMessage {
     return {
       type: 'room-state',
-      roomCode: this.party.id,
+      roomCode: this.name,
       phase: this.room.phase,
       players: [...this.room.players.values()].map(toPublicPlayer),
       hostId: this.room.hostId,
@@ -309,3 +312,11 @@ export default class CheeseThiefServer implements Party.Server {
 function toPublicPlayer(p: PlayerInternal): PublicPlayer {
   return { id: p.id, name: p.name, connected: p.connId !== null, isHost: p.isHost };
 }
+
+export default {
+  async fetch(request: Request, env: Env) {
+    return (
+      (await routePartykitRequest(request, env)) ?? new Response('Not found', { status: 404 })
+    );
+  },
+} satisfies ExportedHandler<Env>;
