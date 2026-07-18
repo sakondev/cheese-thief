@@ -11,7 +11,7 @@ function formatTime(seconds: number): string {
 
 export default function DiscussionScreen() {
   const discussionEndsAt = useGameStore((s) => s.discussionEndsAt);
-  const myNightResult = useGameStore((s) => s.myNightResult);
+  const mySlotResult = useGameStore((s) => s.mySlotResult);
   const accompliceReveal = useGameStore((s) => s.accompliceReveal);
   const [secondsLeft, setSecondsLeft] = useState(0);
 
@@ -23,7 +23,7 @@ export default function DiscussionScreen() {
     return () => clearInterval(id);
   }, [discussionEndsAt]);
 
-  const isThief = myNightResult === 'thief';
+  const isThief = mySlotResult?.isThief ?? false;
   const isAccomplice = !!accompliceReveal;
 
   return (

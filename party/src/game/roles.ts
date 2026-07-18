@@ -1,5 +1,5 @@
 import type { RoomState } from './state';
-import { requiredAccompliceCount } from '../shared';
+import { requiredAccompliceCount, WAKE_SLOT_COUNT } from '../shared';
 
 /** Fisher-Yates shuffle, returns a new array. */
 export function shuffle<T>(items: T[]): T[] {
@@ -11,28 +11,56 @@ export function shuffle<T>(items: T[]): T[] {
   return arr;
 }
 
-/** Picks the thief and computes a secret wake order. Thief's position in the
- * order marks the "theft moment": anyone earlier in the order sees the
- * cheese still present, anyone later sees it already stolen. */
+/** Picks the thief and deals every player an independent, secret wake-time
+ * slot (1..6). Collisions are expected -- multiple players can share a
+ * slot, same as physical wake-time cards. */
 export function startNewRound(room: RoomState) {
   room.resetRound();
   room.roundNumber += 1;
   const playerIds = [...room.players.keys()];
-  room.order = shuffle(playerIds);
-  room.thiefId = room.order[Math.floor(Math.random() * room.order.length)];
+  room.thiefId = playerIds[Math.floor(Math.random() * playerIds.length)];
+  for (const id of playerIds) {
+    room.wakeSlots.set(id, Math.floor(Math.random() * WAKE_SLOT_COUNT) + 1);
+  }
   room.config = { accompliceCount: requiredAccompliceCount(playerIds.length) };
   room.phase = 'night';
 }
 
-/** Returns this player's private night-phase result. */
-export function nightResultFor(
-  room: RoomState,
-  playerId: string,
-): 'thief' | 'cheese-present' | 'cheese-stolen' {
-  if (playerId === room.thiefId) return 'thief';
-  const thiefIndex = room.order.indexOf(room.thiefId!);
-  const playerIndex = room.order.indexOf(playerId);
-  return playerIndex < thiefIndex ? 'cheese-present' : 'cheese-stolen';
+export interface SlotOutcome {
+  playerId: string;
+  isThief: boolean;
+  wokeAlone: boolean;
+  canPeek: boolean;
+  companionNames: string[];
+  sawThiefName: string | null;
+}
+
+/** Computes what each player who wakes at `slot` sees upon opening their
+ * eyes. A shared slot exposes the thief's identity to their co-wakers --
+ * that's the entire "witnessing" mechanic, no physical prop needed since
+ * it's relayed privately per-phone rather than observed in the room. */
+export function computeSlotOutcomes(room: RoomState, slot: number): SlotOutcome[] {
+  const wakers = [...room.wakeSlots.entries()]
+    .filter(([, s]) => s === slot)
+    .map(([playerId]) => playerId);
+
+  const nameOf = (id: string) => room.players.get(id)?.name ?? '???';
+  const wokeAlone = wakers.length === 1;
+  const thiefAwake = room.thiefId !== null && wakers.includes(room.thiefId);
+
+  return wakers.map((playerId) => {
+    const isThief = playerId === room.thiefId;
+    const companionNames = wakers.filter((id) => id !== playerId).map(nameOf);
+    const sawThiefName = !isThief && thiefAwake && !wokeAlone ? nameOf(room.thiefId!) : null;
+    return {
+      playerId,
+      isThief,
+      wokeAlone,
+      canPeek: wokeAlone,
+      companionNames,
+      sawThiefName,
+    };
+  });
 }
 
 export function tallyVotes(room: RoomState): string | null {

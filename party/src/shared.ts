@@ -1,6 +1,6 @@
 // Message protocol shared between /party (server) and /app (client).
 // Kept as a duplicated file in both packages since they deploy independently
-// (Netlify static site + PartyKit/Cloudflare) and neither needs the other's
+// (Netlify static site + Cloudflare Worker) and neither needs the other's
 // build tooling. Keep the two copies in sync by hand.
 
 export type Phase =
@@ -22,6 +22,10 @@ export interface RoomConfig {
   accompliceCount: number;
 }
 
+/** Night phase has 6 wake slots the host (moderator) calls out in order. */
+export const WAKE_SLOT_COUNT = 6;
+export const WAKE_SLOT_NAMES = ['ตี 1', 'ตี 2', 'ตี 3', 'ตี 4', 'ตี 5', '6 โมงเช้า'];
+
 export interface RoomStateMessage {
   type: 'room-state';
   roomCode: string;
@@ -31,14 +35,35 @@ export interface RoomStateMessage {
   config: RoomConfig;
   roundNumber: number;
   scoreboard: Record<string, number>;
-  nightAckCount: number;
+  currentSlot: number; // 0 = night phase not yet started calling slots
   voteCount: number;
   discussionEndsAt: number | null;
 }
 
-export interface YourNightResultMessage {
-  type: 'your-night-result';
-  result: 'thief' | 'cheese-present' | 'cheese-stolen';
+/** Sent once per round, right as the night phase begins: your own secret
+ * wake time, like being dealt a card. */
+export interface YourWakeSlotMessage {
+  type: 'your-wake-slot';
+  slot: number;
+}
+
+/** Sent to a player when the host calls the slot that matches their own
+ * assigned wake time -- what they "see" upon opening their eyes. */
+export interface NightSlotResultMessage {
+  type: 'night-slot-result';
+  slot: number;
+  isThief: boolean;
+  wokeAlone: boolean;
+  canPeek: boolean;
+  companionNames: string[];
+  sawThiefName: string | null;
+}
+
+export interface PeekResultMessage {
+  type: 'peek-result';
+  slot: number;
+  targetName: string;
+  targetSlot: number;
 }
 
 export interface AccompliceSelectPromptMessage {
@@ -70,7 +95,9 @@ export interface ErrorMessage {
 
 export type ServerMessage =
   | RoomStateMessage
-  | YourNightResultMessage
+  | YourWakeSlotMessage
+  | NightSlotResultMessage
+  | PeekResultMessage
   | AccompliceSelectPromptMessage
   | AccompliceRevealMessage
   | RevealMessage
@@ -86,8 +113,17 @@ export interface StartGameMessage {
   type: 'start-game';
 }
 
-export interface NightAckMessage {
-  type: 'night-ack';
+/** Host-only: advances the moderator-paced night phase to the next wake
+ * slot (or into accomplice-select once slot 6 has been called). */
+export interface ModNextSlotMessage {
+  type: 'mod-next-slot';
+}
+
+/** Sent by the lone occupant of the currently-called slot to check one
+ * other player's assigned wake time. */
+export interface PeekPlayerMessage {
+  type: 'peek-player';
+  targetId: string;
 }
 
 export interface SelectAccomplicesMessage {
@@ -104,13 +140,21 @@ export interface PlayAgainMessage {
   type: 'play-again';
 }
 
+/** Host-only: aborts the current round immediately, back to lobby, no
+ * reveal and no scoring. */
+export interface EndGameMessage {
+  type: 'end-game';
+}
+
 export type ClientMessage =
   | JoinMessage
   | StartGameMessage
-  | NightAckMessage
+  | ModNextSlotMessage
+  | PeekPlayerMessage
   | SelectAccomplicesMessage
   | CastVoteMessage
-  | PlayAgainMessage;
+  | PlayAgainMessage
+  | EndGameMessage;
 
 export const DISCUSSION_SECONDS = 180;
 

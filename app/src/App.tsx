@@ -11,6 +11,7 @@ import AccompliceSelectScreen from './screens/AccompliceSelectScreen';
 import DiscussionScreen from './screens/DiscussionScreen';
 import VotingScreen from './screens/VotingScreen';
 import RevealScreen from './screens/RevealScreen';
+import EndGameControl from './components/EndGameControl';
 
 type EntryMode = 'home' | 'create' | 'join';
 
@@ -65,6 +66,8 @@ export default function App() {
       {!isConnecting && !isConnected && entryMode === 'join' && (
         <JoinRoomScreen onBack={() => setEntryMode('home')} initialRoomCode={prefillRoomCode} />
       )}
+
+      {isConnected && phase !== 'lobby' && <EndGameControl />}
 
       {isConnected && phase === 'lobby' && <LobbyScreen />}
       {isConnected && phase === 'night' && <NightPhaseScreen />}

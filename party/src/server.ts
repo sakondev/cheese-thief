@@ -1,11 +1,12 @@
 import { Server, routePartykitRequest, type Connection } from 'partyserver';
 import { RoomState, type PlayerInternal } from './game/state';
-import { startNewRound, nightResultFor, tallyVotes, applyRoundResult } from './game/roles';
+import { startNewRound, computeSlotOutcomes, tallyVotes, applyRoundResult } from './game/roles';
 import {
   type ClientMessage,
   type ServerMessage,
   type PublicPlayer,
   DISCUSSION_SECONDS,
+  WAKE_SLOT_COUNT,
 } from './shared';
 
 const MAX_PLAYERS = 12;
@@ -52,14 +53,18 @@ export class CheeseThiefServer extends Server<Env> {
         return this.handleJoin(sender, msg.sessionId, msg.name);
       case 'start-game':
         return this.handleStartGame(sender);
-      case 'night-ack':
-        return this.handleNightAck(sender);
+      case 'mod-next-slot':
+        return this.handleModNextSlot(sender);
+      case 'peek-player':
+        return this.handlePeekPlayer(sender, msg.targetId);
       case 'select-accomplices':
         return this.handleSelectAccomplices(sender, msg.playerIds);
       case 'cast-vote':
         return this.handleCastVote(sender, msg.suspectId);
       case 'play-again':
         return this.handlePlayAgain(sender);
+      case 'end-game':
+        return this.handleEndGame(sender);
     }
   }
 
@@ -109,29 +114,68 @@ export class CheeseThiefServer extends Server<Env> {
     this.beginRound();
   }
 
-  /** Shuffles roles and starts the night phase. Broadcasts the round-reset
-   * room-state BEFORE sending private night results, so clients clear their
-   * stale per-round state before the fresh result lands (otherwise the
+  /** Shuffles roles and deals wake-time slots. Broadcasts the round-reset
+   * room-state BEFORE sending private wake-slot cards, so clients clear
+   * their stale per-round state before the fresh card lands (otherwise the
    * room-state's reset would race with, and wipe, the private message). */
   private beginRound() {
     startNewRound(this.room);
     this.broadcastRoomState();
     for (const [id] of this.room.players) {
-      this.sendPrivate(id, {
-        type: 'your-night-result',
-        result: nightResultFor(this.room, id),
+      this.sendPrivate(id, { type: 'your-wake-slot', slot: this.room.wakeSlots.get(id)! });
+    }
+  }
+
+  /** Host (moderator) calls the next wake-time slot out loud. Slots 1..6
+   * each privately reveal to their occupant(s) what happened; once slot 6
+   * has been called, the next call moves into accomplice selection. */
+  private handleModNextSlot(conn: Connection) {
+    const sessionId = this.requireSession(conn);
+    if (!sessionId || sessionId !== this.room.hostId) return;
+    if (this.room.phase !== 'night') return;
+    if (this.room.currentSlot >= WAKE_SLOT_COUNT) return;
+
+    this.room.currentSlot += 1;
+    this.broadcastRoomState();
+
+    if (this.room.currentSlot >= WAKE_SLOT_COUNT) {
+      this.beginAccompliceSelect();
+      return;
+    }
+
+    for (const outcome of computeSlotOutcomes(this.room, this.room.currentSlot)) {
+      this.sendPrivate(outcome.playerId, {
+        type: 'night-slot-result',
+        slot: this.room.currentSlot,
+        isThief: outcome.isThief,
+        wokeAlone: outcome.wokeAlone,
+        canPeek: outcome.canPeek,
+        companionNames: outcome.companionNames,
+        sawThiefName: outcome.sawThiefName,
       });
     }
   }
 
-  private handleNightAck(conn: Connection) {
+  private handlePeekPlayer(conn: Connection, targetId: string) {
     const sessionId = this.requireSession(conn);
     if (!sessionId || this.room.phase !== 'night') return;
-    this.room.nightAcks.add(sessionId);
-    this.broadcastRoomState();
+    const slot = this.room.currentSlot;
+    if (slot < 1 || slot >= WAKE_SLOT_COUNT + 1) return;
+    if (this.room.wakeSlots.get(sessionId) !== slot) return;
+    if (this.room.peeksUsedBySlot.has(slot)) return;
 
-    const allAcked = [...this.room.players.keys()].every((id) => this.room.nightAcks.has(id));
-    if (allAcked) this.beginAccompliceSelect();
+    const wakersThisSlot = [...this.room.wakeSlots.entries()].filter(([, s]) => s === slot);
+    if (wakersThisSlot.length !== 1) return; // only the lone waker may peek
+    if (!this.room.players.has(targetId) || targetId === sessionId) return;
+
+    this.room.peeksUsedBySlot.add(slot);
+    const targetSlot = this.room.wakeSlots.get(targetId)!;
+    this.sendPrivate(sessionId, {
+      type: 'peek-result',
+      slot,
+      targetName: this.room.players.get(targetId)!.name,
+      targetSlot,
+    });
   }
 
   private beginAccompliceSelect() {
@@ -236,6 +280,21 @@ export class CheeseThiefServer extends Server<Env> {
     this.beginRound();
   }
 
+  /** Host aborts the round immediately -- no reveal, no scoring, straight
+   * back to the lobby. */
+  private handleEndGame(conn: Connection) {
+    const sessionId = this.requireSession(conn);
+    if (!sessionId || sessionId !== this.room.hostId) return;
+    if (this.room.phase === 'lobby') return;
+    if (this.discussionTimer) {
+      clearTimeout(this.discussionTimer);
+      this.discussionTimer = null;
+    }
+    this.room.phase = 'lobby';
+    this.room.resetRound();
+    this.broadcastRoomState();
+  }
+
   // ---- helpers ----
 
   private requireSession(conn: Connection): string | null {
@@ -245,34 +304,48 @@ export class CheeseThiefServer extends Server<Env> {
   private sendPrivateCatchUp(sessionId: string) {
     // On reconnect mid-round, re-send whatever private info this phase
     // implies so a refreshed phone isn't stuck blank.
-    if (this.room.phase === 'night' || this.room.phase === 'accomplice-select' || this.room.phase === 'discussion' || this.room.phase === 'voting') {
-      if (this.room.thiefId) {
+    if (this.room.phase !== 'night' && this.room.phase !== 'accomplice-select' && this.room.phase !== 'discussion' && this.room.phase !== 'voting') {
+      return;
+    }
+
+    if (this.room.wakeSlots.has(sessionId)) {
+      this.sendPrivate(sessionId, { type: 'your-wake-slot', slot: this.room.wakeSlots.get(sessionId)! });
+    }
+    const mySlot = this.room.wakeSlots.get(sessionId);
+    if (this.room.phase === 'night' && mySlot !== undefined && this.room.currentSlot >= mySlot) {
+      const outcome = computeSlotOutcomes(this.room, mySlot).find((o) => o.playerId === sessionId);
+      if (outcome) {
         this.sendPrivate(sessionId, {
-          type: 'your-night-result',
-          result: nightResultFor(this.room, sessionId),
+          type: 'night-slot-result',
+          slot: mySlot,
+          isThief: outcome.isThief,
+          wokeAlone: outcome.wokeAlone,
+          canPeek: outcome.canPeek,
+          companionNames: outcome.companionNames,
+          sawThiefName: outcome.sawThiefName,
         });
       }
-      if (this.room.phase === 'accomplice-select' && sessionId === this.room.thiefId) {
-        const candidates = [...this.room.players.values()]
-          .filter((p) => p.id !== this.room.thiefId)
-          .map(toPublicPlayer);
-        this.sendPrivate(sessionId, {
-          type: 'accomplice-select-prompt',
-          candidates,
-          requiredCount: this.room.config.accompliceCount,
-        });
-      }
-      if (this.room.accompliceIds.includes(sessionId)) {
-        const thief = this.room.players.get(this.room.thiefId!)!;
-        const accompliceNames = this.room.accompliceIds.map((id) => this.room.players.get(id)!.name);
-        this.sendPrivate(sessionId, {
-          type: 'accomplice-reveal',
-          thiefName: thief.name,
-          fellowAccompliceNames: accompliceNames.filter(
-            (_, i) => this.room.accompliceIds[i] !== sessionId,
-          ),
-        });
-      }
+    }
+    if (this.room.phase === 'accomplice-select' && sessionId === this.room.thiefId) {
+      const candidates = [...this.room.players.values()]
+        .filter((p) => p.id !== this.room.thiefId)
+        .map(toPublicPlayer);
+      this.sendPrivate(sessionId, {
+        type: 'accomplice-select-prompt',
+        candidates,
+        requiredCount: this.room.config.accompliceCount,
+      });
+    }
+    if (this.room.accompliceIds.includes(sessionId)) {
+      const thief = this.room.players.get(this.room.thiefId!)!;
+      const accompliceNames = this.room.accompliceIds.map((id) => this.room.players.get(id)!.name);
+      this.sendPrivate(sessionId, {
+        type: 'accomplice-reveal',
+        thiefName: thief.name,
+        fellowAccompliceNames: accompliceNames.filter(
+          (_, i) => this.room.accompliceIds[i] !== sessionId,
+        ),
+      });
     }
   }
 
@@ -302,7 +375,7 @@ export class CheeseThiefServer extends Server<Env> {
       config: this.room.config,
       roundNumber: this.room.roundNumber,
       scoreboard: Object.fromEntries(this.room.scoreboard),
-      nightAckCount: this.room.nightAcks.size,
+      currentSlot: this.room.currentSlot,
       voteCount: this.room.votes.size,
       discussionEndsAt: this.room.discussionEndsAt,
     };

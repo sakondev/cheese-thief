@@ -15,21 +15,23 @@ export class RoomState {
   scoreboard = new Map<string, number>();
 
   // Per-round secret state
-  order: string[] = [];
   thiefId: string | null = null;
   accompliceIds: string[] = [];
-  nightAcks = new Set<string>();
+  wakeSlots = new Map<string, number>(); // playerId -> 1..6
+  currentSlot = 0; // 0 = night phase not yet started calling slots
+  peeksUsedBySlot = new Set<number>();
   votes = new Map<string, string>();
   discussionEndsAt: number | null = null;
 
   config: RoomConfig = { accompliceCount: 1 };
 
   resetRound() {
-    this.order = [];
     this.thiefId = null;
     this.accompliceIds = [];
-    this.nightAcks.clear();
-    this.votes.clear();
+    this.wakeSlots = new Map();
+    this.currentSlot = 0;
+    this.peeksUsedBySlot = new Set();
+    this.votes = new Map();
     this.discussionEndsAt = null;
   }
 }

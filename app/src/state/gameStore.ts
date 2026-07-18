@@ -14,6 +14,21 @@ const PARTYKIT_HOST = import.meta.env.VITE_PARTYKIT_HOST ?? '127.0.0.1:1999';
 
 type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'error';
 
+interface SlotResult {
+  slot: number;
+  isThief: boolean;
+  wokeAlone: boolean;
+  canPeek: boolean;
+  companionNames: string[];
+  sawThiefName: string | null;
+}
+
+interface PeekResult {
+  slot: number;
+  targetName: string;
+  targetSlot: number;
+}
+
 interface GameStore {
   status: ConnectionStatus;
   errorMessage: string | null;
@@ -26,12 +41,13 @@ interface GameStore {
   config: RoomConfig;
   roundNumber: number;
   scoreboard: Record<string, number>;
-  nightAckCount: number;
+  currentSlot: number;
   voteCount: number;
   discussionEndsAt: number | null;
 
-  myNightResult: 'thief' | 'cheese-present' | 'cheese-stolen' | null;
-  nightAcked: boolean;
+  myWakeSlot: number | null;
+  mySlotResult: SlotResult | null;
+  peekResult: PeekResult | null;
   accompliceSelectPrompt: { candidates: PublicPlayer[]; requiredCount: number } | null;
   accompliceReveal: { thiefName: string; fellowAccompliceNames: string[] } | null;
   myVote: string | null;
@@ -43,15 +59,18 @@ interface GameStore {
   disconnect: () => void;
   send: (msg: ClientMessage) => void;
   startGame: () => void;
-  ackNight: () => void;
+  callNextSlot: () => void;
+  peekPlayer: (targetId: string) => void;
   selectAccomplices: (ids: string[]) => void;
   castVote: (suspectId: string) => void;
   playAgain: () => void;
+  endGame: () => void;
 }
 
 const initialRoundState = {
-  myNightResult: null,
-  nightAcked: false,
+  myWakeSlot: null,
+  mySlotResult: null,
+  peekResult: null,
   accompliceSelectPrompt: null,
   accompliceReveal: null,
   myVote: null,
@@ -70,7 +89,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
   config: { accompliceCount: 1 },
   roundNumber: 0,
   scoreboard: {},
-  nightAckCount: 0,
+  currentSlot: 0,
   voteCount: 0,
   discussionEndsAt: null,
 
@@ -116,16 +135,15 @@ export const useGameStore = create<GameStore>((set, get) => ({
   },
 
   startGame: () => get().send({ type: 'start-game' }),
-  ackNight: () => {
-    set({ nightAcked: true });
-    get().send({ type: 'night-ack' });
-  },
+  callNextSlot: () => get().send({ type: 'mod-next-slot' }),
+  peekPlayer: (targetId) => get().send({ type: 'peek-player', targetId }),
   selectAccomplices: (ids) => get().send({ type: 'select-accomplices', playerIds: ids }),
   castVote: (suspectId) => {
     set({ myVote: suspectId });
     get().send({ type: 'cast-vote', suspectId });
   },
   playAgain: () => get().send({ type: 'play-again' }),
+  endGame: () => get().send({ type: 'end-game' }),
 }));
 
 function handleServerMessage(
@@ -143,15 +161,30 @@ function handleServerMessage(
         config: msg.config,
         roundNumber: msg.roundNumber,
         scoreboard: msg.scoreboard,
-        nightAckCount: msg.nightAckCount,
+        currentSlot: msg.currentSlot,
         voteCount: msg.voteCount,
         discussionEndsAt: msg.discussionEndsAt,
         ...(isNewRound ? initialRoundState : {}),
       });
       return;
     }
-    case 'your-night-result':
-      set({ myNightResult: msg.result });
+    case 'your-wake-slot':
+      set({ myWakeSlot: msg.slot });
+      return;
+    case 'night-slot-result':
+      set({
+        mySlotResult: {
+          slot: msg.slot,
+          isThief: msg.isThief,
+          wokeAlone: msg.wokeAlone,
+          canPeek: msg.canPeek,
+          companionNames: msg.companionNames,
+          sawThiefName: msg.sawThiefName,
+        },
+      });
+      return;
+    case 'peek-result':
+      set({ peekResult: { slot: msg.slot, targetName: msg.targetName, targetSlot: msg.targetSlot } });
       return;
     case 'accomplice-select-prompt':
       set({ accompliceSelectPrompt: { candidates: msg.candidates, requiredCount: msg.requiredCount } });
