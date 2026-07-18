@@ -1,0 +1,17 @@
+{
+  "name": "cheese-thief-party",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "partykit dev",
+    "deploy": "partykit deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "partykit": "^0.0.114"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2"
+  }
+}

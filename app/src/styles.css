@@ -1,0 +1,59 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-display: 'Kanit', system-ui, sans-serif;
+  --font-body: 'Sarabun', system-ui, sans-serif;
+
+  --color-noir-950: #0f0b08;
+  --color-noir-900: #1a1410;
+  --color-noir-800: #261e17;
+  --color-noir-700: #3a2c21;
+  --color-parchment-100: #f4e9d8;
+  --color-parchment-200: #e8d9bd;
+  --color-cheese-400: #f2c14e;
+  --color-cheese-500: #e0a92c;
+  --color-cheese-600: #b8841c;
+  --color-blood-500: #b3432b;
+  --color-blood-600: #8f3221;
+  --color-mouse-400: #8fb3a3;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    font-family: var(--font-body);
+    background-color: var(--color-noir-950);
+    color: var(--color-parchment-100);
+    background-image:
+      radial-gradient(ellipse 80% 60% at 50% -10%, rgba(224, 169, 44, 0.12), transparent),
+      repeating-linear-gradient(
+        45deg,
+        rgba(0, 0, 0, 0.15) 0px,
+        rgba(0, 0, 0, 0.15) 1px,
+        transparent 1px,
+        transparent 12px
+      );
+    min-height: 100dvh;
+    overscroll-behavior-y: contain;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+@layer utilities {
+  .tap-target {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .paper-card {
+    background-color: var(--color-noir-800);
+    border: 1px solid var(--color-noir-700);
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.45);
+  }
+}
